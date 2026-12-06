@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+*.log
+
+# Never commit exported vault backups
+vaultkeeper-backup-*.json
+backup*.json

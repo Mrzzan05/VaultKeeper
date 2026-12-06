@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#1a2330">
+  <title>VaultKeeper</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <span class="brand">VaultKeeper</span>
+    <div class="top-actions">
+      <span id="session-actions" hidden>
+        <button type="button" class="link" id="btn-settings" data-i18n="settings"></button>
+        <button type="button" class="link" id="btn-lock" data-i18n="lock"></button>
+      </span>
+      <button type="button" class="link" id="btn-lang" lang="fa"></button>
+    </div>
+  </header>
+
+  <main id="main">
+    <p id="unsupported" class="msg msg-error" role="alert" hidden data-i18n="err.unsupported"></p>
+
+    <!-- First run: create the master password -->
+    <section id="screen-setup" class="screen" hidden aria-labelledby="setup-title">
+      <h1 id="setup-title" data-i18n="setup.title"></h1>
+      <p class="lead" data-i18n="setup.intro"></p>
+      <form id="form-setup" novalidate>
+        <div class="field">
+          <label for="setup-pw" data-i18n="field.masterPassword"></label>
+          <input id="setup-pw" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" dir="ltr" required>
+          <div class="meter" id="setup-meter" data-level="0" hidden>
+            <span class="meter-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="meter-label" id="setup-meter-label"></span>
+          </div>
+          <p class="hint" data-i18n="setup.hint"></p>
+        </div>
+        <div class="field">
+          <label for="setup-pw2" data-i18n="field.confirmPassword"></label>
+          <input id="setup-pw2" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" dir="ltr" required>
+        </div>
+        <p id="setup-error" class="msg msg-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-setup" data-i18n="setup.submit"></button>
+          <button type="button" class="link" id="btn-setup-import" data-i18n="setup.import"></button>
+        </div>
+      </form>
+
+      <form id="form-setup-import" class="subform" hidden novalidate>
+        <div class="field">
+          <label for="setup-import-file" data-i18n="import.file"></label>
+          <input id="setup-import-file" type="file" accept=".json,application/json">
+        </div>
+        <div class="field">
+          <label for="setup-import-pw" data-i18n="import.password"></label>
+          <input id="setup-import-pw" type="password" autocomplete="off" spellcheck="false" dir="ltr">
+        </div>
+        <p id="setup-import-error" class="msg msg-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn" id="btn-setup-import-go" data-i18n="import.submit"></button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Returning visit: unlock -->
+    <section id="screen-unlock" class="screen" hidden aria-labelledby="unlock-title">
+      <h1 id="unlock-title" data-i18n="unlock.title"></h1>
+      <p id="unlock-notice" class="msg msg-info" role="status" hidden></p>
+      <form id="form-unlock" novalidate>
+        <div class="field">
+          <label for="unlock-pw" data-i18n="field.masterPassword"></label>
+          <input id="unlock-pw" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="off" dir="ltr" required>
+        </div>
+        <p id="unlock-error" class="msg msg-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-unlock" data-i18n="unlock.submit"></button>
+          <button type="button" class="link link-danger" id="btn-unlock-reset" data-i18n="unlock.reset"></button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Unlocked: generator + vault -->
+    <section id="screen-main" class="screen screen-wide" hidden>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-generator" aria-controls="panel-generator" aria-selected="true" data-tab="generator" data-i18n="tab.generator"></button>
+        <button type="button" role="tab" id="tab-vault" aria-controls="panel-vault" aria-selected="false" tabindex="-1" data-tab="vault" data-i18n="tab.vault"></button>
+      </div>
+
+      <div id="panel-generator" role="tabpanel" aria-labelledby="tab-generator">
+        <div class="slab">
+          <div id="gen-output" class="pw" dir="ltr" lang="en"></div>
+          <div class="slab-row">
+            <span id="gen-entropy" class="entropy"></span>
+            <span class="slab-actions">
+              <button type="button" class="btn" id="btn-gen-copy" data-i18n="gen.copy"></button>
+              <button type="button" class="btn btn-primary" id="btn-gen-new" data-i18n="gen.regenerate"></button>
+            </span>
+          </div>
+        </div>
+
+        <fieldset class="options">
+          <legend class="sr-only" data-i18n="gen.title"></legend>
+          <div class="length">
+            <label for="gen-length" data-i18n="gen.length"></label>
+            <input id="gen-length" type="range" min="8" max="64" step="1" value="20">
+            <output id="gen-length-out" for="gen-length"></output>
+          </div>
+          <label class="check"><input type="checkbox" id="gen-lower"><span><span data-i18n="gen.lower"></span> <bdi class="sample" dir="ltr">a–z</bdi></span></label>
+          <label class="check"><input type="checkbox" id="gen-upper"><span><span data-i18n="gen.upper"></span> <bdi class="sample" dir="ltr">A–Z</bdi></span></label>
+          <label class="check"><input type="checkbox" id="gen-digits"><span><span data-i18n="gen.digits"></span> <bdi class="sample" dir="ltr">0–9</bdi></span></label>
+          <label class="check"><input type="checkbox" id="gen-symbols"><span><span data-i18n="gen.symbols"></span> <bdi class="sample" dir="ltr">!@#$</bdi></span></label>
+          <label class="check"><input type="checkbox" id="gen-ambiguous"><span><span data-i18n="gen.ambiguous"></span> <bdi class="sample" dir="ltr">O 0 l 1</bdi></span></label>
+        </fieldset>
+        <p id="gen-error" class="msg msg-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" id="btn-gen-save" data-i18n="gen.save"></button>
+        </div>
+      </div>
+
+      <div id="panel-vault" role="tabpanel" aria-labelledby="tab-vault" hidden>
+        <div class="vault-bar">
+          <input id="vault-search" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="vault.search" data-i18n-label="vault.search">
+          <button type="button" class="btn btn-primary" id="btn-add" data-i18n="vault.add"></button>
+        </div>
+        <ul id="vault-list" class="ledger"></ul>
+        <div id="vault-empty" class="empty" hidden>
+          <p class="empty-title" id="vault-empty-title"></p>
+          <p class="empty-body" id="vault-empty-body"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot"><p data-i18n="footer.note"></p></footer>
+
+  <!-- Add / edit a saved password -->
+  <dialog id="dlg-entry" aria-labelledby="entry-heading">
+    <form id="form-entry" novalidate>
+      <h2 id="entry-heading"></h2>
+      <div class="field">
+        <label for="entry-title" data-i18n="entry.title"></label>
+        <input id="entry-title" type="text" autocomplete="off" maxlength="120">
+      </div>
+      <div class="field">
+        <label for="entry-username" data-i18n="entry.username"></label>
+        <input id="entry-username" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" dir="ltr" maxlength="200">
+      </div>
+      <div class="field">
+        <label for="entry-password" data-i18n="entry.password"></label>
+        <div class="input-row">
+          <input id="entry-password" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" dir="ltr" maxlength="1000">
+          <button type="button" class="btn btn-small" id="btn-entry-show" data-i18n="entry.show"></button>
+          <button type="button" class="btn btn-small" id="btn-entry-gen" data-i18n="entry.generate"></button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="entry-url" data-i18n="entry.url"></label>
+        <input id="entry-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" dir="ltr" maxlength="500">
+      </div>
+      <div class="field">
+        <label for="entry-notes" data-i18n="entry.notes"></label>
+        <textarea id="entry-notes" rows="3" maxlength="5000"></textarea>
+      </div>
+      <p id="entry-error" class="msg msg-error" role="alert" hidden></p>
+      <div class="actions actions-split">
+        <span>
+          <button type="submit" class="btn btn-primary" id="btn-entry-save"></button>
+          <button type="button" class="btn" id="btn-entry-cancel" data-i18n="entry.cancel"></button>
+        </span>
+        <button type="button" class="link link-danger" id="btn-entry-delete" data-i18n="entry.delete"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings, backup, master password -->
+  <dialog id="dlg-settings" aria-labelledby="settings-heading">
+    <div class="dlg-head">
+      <h2 id="settings-heading" data-i18n="settings.title"></h2>
+      <button type="button" class="link" id="btn-settings-close" data-i18n="close"></button>
+    </div>
+
+    <div class="field field-inline">
+      <label for="set-autolock" data-i18n="settings.autolock"></label>
+      <select id="set-autolock"></select>
+    </div>
+    <label class="check"><input type="checkbox" id="set-clipboard"><span data-i18n="settings.clipboard"></span></label>
+
+    <h3 data-i18n="settings.backup"></h3>
+    <p class="hint" data-i18n="settings.backup.note"></p>
+    <div class="actions">
+      <button type="button" class="btn" id="btn-export" data-i18n="settings.export"></button>
+    </div>
+    <form id="form-import" class="subform" novalidate>
+      <div class="field">
+        <label for="import-file" data-i18n="import.file"></label>
+        <input id="import-file" type="file" accept=".json,application/json">
+      </div>
+      <div class="field">
+        <label for="import-pw" data-i18n="import.password"></label>
+        <input id="import-pw" type="password" autocomplete="off" spellcheck="false" dir="ltr">
+      </div>
+      <p id="import-error" class="msg msg-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn" data-i18n="import.submit"></button>
+      </div>
+    </form>
+
+    <h3 data-i18n="settings.change"></h3>
+    <form id="form-change" novalidate>
+      <div class="field">
+        <label for="change-current" data-i18n="field.currentPassword"></label>
+        <input id="change-current" type="password" autocomplete="current-password" spellcheck="false" dir="ltr">
+      </div>
+      <div class="field">
+        <label for="change-new" data-i18n="field.newPassword"></label>
+        <input id="change-new" type="password" autocomplete="new-password" spellcheck="false" dir="ltr">
+        <p class="hint" data-i18n="setup.hint"></p>
+      </div>
+      <div class="field">
+        <label for="change-new2" data-i18n="field.confirmPassword"></label>
+        <input id="change-new2" type="password" autocomplete="new-password" spellcheck="false" dir="ltr">
+      </div>
+      <p id="change-error" class="msg msg-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn" data-i18n="settings.change.submit"></button>
+      </div>
+    </form>
+
+    <h3 data-i18n="settings.danger"></h3>
+    <div class="actions">
+      <button type="button" class="btn btn-danger" id="btn-erase" data-i18n="settings.erase"></button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

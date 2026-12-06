@@ -1,0 +1,13 @@
+{
+  "name": "VaultKeeper",
+  "short_name": "VaultKeeper",
+  "description": "A private password generator and vault that runs entirely in your browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10161d",
+  "theme_color": "#1a2330",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
