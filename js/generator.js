@@ -1,4 +1,6 @@
-// Password generator. Uses only crypto.getRandomValues — never Math.random.
+// Password and passphrase generator. Uses only crypto.getRandomValues — never Math.random.
+
+import { WORDS } from './wordlist.js';
 
 export const CHARSETS = Object.freeze({
   lower: 'abcdefghijklmnopqrstuvwxyz',
@@ -80,6 +82,47 @@ export function generatePassword(opts, rng = globalThis.crypto) {
   const chars = sets.map((s) => s[randomInt(s.length, rng)]);
   while (chars.length < length) chars.push(pool[randomInt(pool.length, rng)]);
   return shuffle(chars, rng).join('');
+}
+
+/* ------------------------------------------------------------- passphrases */
+
+export const PHRASE_MIN = 4;
+export const PHRASE_MAX = 10;
+export const SEPARATORS = Object.freeze({ hyphen: '-', space: ' ', dot: '.', none: '' });
+
+function checkPhraseOpts(opts) {
+  const words = Number(opts.words);
+  if (!Number.isInteger(words) || words < PHRASE_MIN || words > PHRASE_MAX) {
+    throw new RangeError(`words must be between ${PHRASE_MIN} and ${PHRASE_MAX}`);
+  }
+  if (!(opts.separator in SEPARATORS)) throw new RangeError('unknown separator');
+  return words;
+}
+
+/**
+ * Generate a passphrase from random dictionary words.
+ * opts: { words, separator: 'hyphen'|'space'|'dot'|'none', capitalize, number }
+ * `number` appends one random digit to one randomly chosen word.
+ */
+export function generatePassphrase(opts, rng = globalThis.crypto) {
+  const count = checkPhraseOpts(opts);
+  const picked = Array.from({ length: count }, () => WORDS[randomInt(WORDS.length, rng)]);
+  if (opts.capitalize) {
+    for (let i = 0; i < picked.length; i++) picked[i] = picked[i][0].toUpperCase() + picked[i].slice(1);
+  }
+  if (opts.number) {
+    const at = randomInt(picked.length, rng);
+    picked[at] += String(randomInt(10, rng));
+  }
+  return picked.join(SEPARATORS[opts.separator]);
+}
+
+/** Entropy in bits: every word is an independent uniform pick; the number adds position + digit. */
+export function phraseEntropyBits(opts) {
+  const count = checkPhraseOpts(opts);
+  let bits = count * Math.log2(WORDS.length);
+  if (opts.number) bits += Math.log2(count * 10);
+  return Math.round(bits);
 }
 
 /** Classify a character for colouring in the UI. */

@@ -41,6 +41,8 @@
             <span class="meter-label" id="setup-meter-label"></span>
           </div>
           <p class="hint" data-i18n="setup.hint"></p>
+          <button type="button" class="link link-inline" id="btn-setup-suggest" data-i18n="setup.suggest"></button>
+          <p id="setup-suggest-note" class="msg msg-info" role="status" hidden></p>
         </div>
         <div class="field">
           <label for="setup-pw2" data-i18n="field.confirmPassword"></label>
@@ -88,6 +90,14 @@
 
     <!-- Unlocked: generator + vault -->
     <section id="screen-main" class="screen screen-wide" hidden>
+      <div id="backup-banner" class="banner" role="status" hidden>
+        <p id="backup-banner-text"></p>
+        <span class="banner-actions">
+          <button type="button" class="btn btn-small btn-primary" id="btn-banner-backup" data-i18n="banner.download"></button>
+          <button type="button" class="link link-inline" id="btn-banner-later" data-i18n="banner.later"></button>
+        </span>
+      </div>
+
       <div class="tabs" role="tablist">
         <button type="button" role="tab" id="tab-generator" aria-controls="panel-generator" aria-selected="true" data-tab="generator" data-i18n="tab.generator"></button>
         <button type="button" role="tab" id="tab-vault" aria-controls="panel-vault" aria-selected="false" tabindex="-1" data-tab="vault" data-i18n="tab.vault"></button>
@@ -105,7 +115,12 @@
           </div>
         </div>
 
-        <fieldset class="options">
+        <div class="mode" role="radiogroup" data-i18n-label="gen.mode">
+          <label class="mode-opt"><input type="radio" name="gen-mode" id="mode-password" value="password"><span data-i18n="gen.mode.password"></span></label>
+          <label class="mode-opt"><input type="radio" name="gen-mode" id="mode-phrase" value="passphrase"><span data-i18n="gen.mode.phrase"></span></label>
+        </div>
+
+        <fieldset class="options" id="opts-password">
           <legend class="sr-only" data-i18n="gen.title"></legend>
           <div class="length">
             <label for="gen-length" data-i18n="gen.length"></label>
@@ -116,7 +131,27 @@
           <label class="check"><input type="checkbox" id="gen-upper"><span><span data-i18n="gen.upper"></span> <bdi class="sample" dir="ltr">A–Z</bdi></span></label>
           <label class="check"><input type="checkbox" id="gen-digits"><span><span data-i18n="gen.digits"></span> <bdi class="sample" dir="ltr">0–9</bdi></span></label>
           <label class="check"><input type="checkbox" id="gen-symbols"><span><span data-i18n="gen.symbols"></span> <bdi class="sample" dir="ltr">!@#$</bdi></span></label>
-          <label class="check"><input type="checkbox" id="gen-ambiguous"><span><span data-i18n="gen.ambiguous"></span> <bdi class="sample" dir="ltr">O 0 l 1</bdi></span></label>
+          <label class="check"><input type="checkbox" id="gen-ambiguous"><span><span data-i18n="gen.ambiguous"></span> <bdi class="sample sample-plain" dir="ltr">O 0 l 1 I</bdi></span></label>
+        </fieldset>
+
+        <fieldset class="options" id="opts-phrase" hidden>
+          <legend class="sr-only" data-i18n="gen.mode.phrase"></legend>
+          <div class="length">
+            <label for="phrase-words" data-i18n="phrase.words"></label>
+            <input id="phrase-words" type="range" min="4" max="10" step="1" value="6">
+            <output id="phrase-words-out" for="phrase-words"></output>
+          </div>
+          <div class="field field-inline">
+            <label for="phrase-sep" data-i18n="phrase.separator"></label>
+            <select id="phrase-sep">
+              <option value="hyphen" data-i18n="sep.hyphen"></option>
+              <option value="space" data-i18n="sep.space"></option>
+              <option value="dot" data-i18n="sep.dot"></option>
+              <option value="none" data-i18n="sep.none"></option>
+            </select>
+          </div>
+          <label class="check"><input type="checkbox" id="phrase-cap"><span data-i18n="phrase.capitalize"></span></label>
+          <label class="check"><input type="checkbox" id="phrase-num"><span data-i18n="phrase.number"></span></label>
         </fieldset>
         <p id="gen-error" class="msg msg-error" role="alert" hidden></p>
         <div class="actions">
@@ -194,6 +229,8 @@
 
     <h3 data-i18n="settings.backup"></h3>
     <p class="hint" data-i18n="settings.backup.note"></p>
+    <p class="hint" id="backup-status"></p>
+    <p class="hint" id="persist-status" hidden></p>
     <div class="actions">
       <button type="button" class="btn" id="btn-export" data-i18n="settings.export"></button>
     </div>
@@ -212,6 +249,19 @@
       </div>
     </form>
 
+    <h3 data-i18n="csv.title"></h3>
+    <p class="hint" data-i18n="csv.note"></p>
+    <form id="form-csv" novalidate>
+      <div class="field">
+        <label for="csv-file" data-i18n="csv.file"></label>
+        <input id="csv-file" type="file" accept=".csv,text/csv">
+      </div>
+      <p id="csv-error" class="msg msg-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn" data-i18n="csv.submit"></button>
+      </div>
+    </form>
+
     <h3 data-i18n="settings.change"></h3>
     <form id="form-change" novalidate>
       <div class="field">
@@ -222,6 +272,8 @@
         <label for="change-new" data-i18n="field.newPassword"></label>
         <input id="change-new" type="password" autocomplete="new-password" spellcheck="false" dir="ltr">
         <p class="hint" data-i18n="setup.hint"></p>
+        <button type="button" class="link link-inline" id="btn-change-suggest" data-i18n="setup.suggest"></button>
+        <p id="change-suggest-note" class="msg msg-info" role="status" hidden></p>
       </div>
       <div class="field">
         <label for="change-new2" data-i18n="field.confirmPassword"></label>

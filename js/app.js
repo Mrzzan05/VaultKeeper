@@ -1,6 +1,8 @@
 import {
   generatePassword, entropyBits, charKind, strengthOf, randomInt, CHARSETS, MIN_LENGTH,
+  generatePassphrase, phraseEntropyBits, PHRASE_MIN, PHRASE_MAX, SEPARATORS,
 } from './generator.js';
+import { entriesFromCsv, dedupeKey, MAX_CSV_BYTES } from './csv.js';
 import { createSession, seal, open } from './crypto.js';
 import {
   loadEnvelope, saveEnvelope, wipeEnvelope, loadLang, saveLang, loadPrefs, savePrefs,
@@ -13,6 +15,8 @@ const MIN_MASTER = 12;
 const CLEAR_MS = 30_000;
 const LOCK_CHOICES = [1, 5, 15, 30, 60];
 const GEN_MAX = 64;
+const DAY_MS = 86_400_000;
+const BACKUP_MAX_AGE_DAYS = 30;
 
 /* ------------------------------------------------------------------ state */
 
@@ -23,6 +27,7 @@ const state = {
   editingId: null,
   entryFrom: 'vault',
   lastActive: Date.now(),
+  bannerDismissed: false, // "Remind me later" lasts until the next lock
 };
 
 const prefs = loadSettings();
@@ -31,14 +36,26 @@ function loadSettings() {
   const saved = loadPrefs();
   const gen = { length: 20, lower: true, upper: true, digits: true, symbols: true, excludeAmbiguous: false, ...saved.gen };
   gen.length = Math.min(GEN_MAX, Math.max(MIN_LENGTH, Math.round(Number(gen.length)) || 20));
+  const phrase = { words: 6, separator: 'hyphen', capitalize: false, number: false, ...saved.phrase };
+  phrase.words = Math.min(PHRASE_MAX, Math.max(PHRASE_MIN, Math.round(Number(phrase.words)) || 6));
+  if (!(phrase.separator in SEPARATORS)) phrase.separator = 'hyphen';
+  phrase.capitalize = phrase.capitalize === true;
+  phrase.number = phrase.number === true;
+  const time = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   return {
     gen,
+    phrase,
+    mode: saved.mode === 'passphrase' ? 'passphrase' : 'password',
     autoLockMin: LOCK_CHOICES.includes(saved.autoLockMin) ? saved.autoLockMin : 5,
     clearClipboard: saved.clearClipboard !== false,
+    lastBackup: time(saved.lastBackup), // when a backup file was last downloaded
+    lastChange: time(saved.lastChange), // when the vault last changed
   };
 }
 
 const num = (n) => n.toLocaleString(getLang() === 'fa' ? 'fa-IR' : 'en-US', { useGrouping: false });
+const fmtDate = (ms) =>
+  new Date(ms).toLocaleDateString(getLang() === 'fa' ? 'fa-IR' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* -------------------------------------------------------------- UI helpers */
@@ -49,12 +66,12 @@ function showMsg(el, text) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 3200) {
   const el = $('toast');
   el.textContent = text;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 async function busy(button, work) {
@@ -84,10 +101,56 @@ async function persist(entries) {
   try {
     saveEnvelope(await seal(state.session, { version: 1, entries }));
     state.entries = entries;
+    prefs.lastChange = Date.now();
+    savePrefs(prefs);
+    updateBanner();
     return true;
   } catch {
     toast(t('err.saveFailed'));
     return false;
+  }
+}
+
+/* ------------------------------------------------- backup reminder + storage */
+
+/** What the reminder should say, or null when no reminder is needed. */
+function backupStatus() {
+  if (state.entries.length === 0) return null;
+  if (!prefs.lastBackup) return { kind: 'never' };
+  const age = Date.now() - prefs.lastBackup;
+  if (prefs.lastChange > prefs.lastBackup && age > BACKUP_MAX_AGE_DAYS * DAY_MS) {
+    return { kind: 'old', days: Math.floor(age / DAY_MS) };
+  }
+  return null;
+}
+
+function updateBanner() {
+  const status = state.session && !state.bannerDismissed ? backupStatus() : null;
+  $('backup-banner').hidden = !status;
+  if (status) {
+    $('backup-banner-text').textContent = status.kind === 'never' ? t('banner.never') : t('banner.old', { days: status.days });
+  }
+}
+
+/** Ask the browser not to delete this site's data when it runs low on space. */
+function requestPersistence() {
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
+async function updateSettingsStatus() {
+  $('backup-status').textContent = prefs.lastBackup
+    ? t('settings.lastBackup', { date: fmtDate(prefs.lastBackup) })
+    : t('settings.noBackup');
+  const line = $('persist-status');
+  line.hidden = true;
+  if (navigator.storage && navigator.storage.persisted) {
+    try {
+      const ok = await navigator.storage.persisted();
+      line.textContent = t(ok ? 'settings.persist.yes' : 'settings.persist.no');
+      line.hidden = false;
+    } catch {
+      /* leave hidden */
+    }
   }
 }
 
@@ -140,6 +203,9 @@ function enterVault() {
   syncGenControls();
   generate(true);
   renderVault();
+  state.bannerDismissed = false;
+  updateBanner();
+  requestPersistence();
 }
 
 let clipTimer = null;
@@ -157,6 +223,8 @@ function lockVault(idle = false) {
   state.entries = [];
   state.currentPassword = '';
   state.editingId = null;
+  state.bannerDismissed = false;
+  $('backup-banner').hidden = true;
   $('gen-output').replaceChildren();
   $('vault-list').replaceChildren();
   $('vault-search').value = '';
@@ -203,6 +271,21 @@ function updateSetupMeter() {
 
 /* --------------------------------------------------------------- generator */
 
+const hasType = (g) => g.lower || g.upper || g.digits || g.symbols;
+const isPhrase = () => prefs.mode === 'passphrase';
+/** A passphrase can always be made; a password needs at least one character type ticked. */
+const canGenerate = () => isPhrase() || hasType(prefs.gen);
+const makeSecret = () => (isPhrase() ? generatePassphrase(prefs.phrase) : generatePassword(prefs.gen));
+const currentEntropy = () => (isPhrase() ? phraseEntropyBits(prefs.phrase) : entropyBits(prefs.gen));
+
+function applyMode() {
+  $('mode-password').checked = !isPhrase();
+  $('mode-phrase').checked = isPhrase();
+  $('opts-password').hidden = isPhrase();
+  $('opts-phrase').hidden = !isPhrase();
+  $('gen-output').classList.toggle('pw-phrase', isPhrase());
+}
+
 function syncGenControls() {
   const g = prefs.gen;
   $('gen-length').value = g.length;
@@ -212,9 +295,17 @@ function syncGenControls() {
   $('gen-symbols').checked = g.symbols;
   $('gen-ambiguous').checked = g.excludeAmbiguous;
   $('gen-length-out').textContent = num(g.length);
+  const p = prefs.phrase;
+  $('phrase-words').value = p.words;
+  $('phrase-sep').value = p.separator;
+  $('phrase-cap').checked = p.capitalize;
+  $('phrase-num').checked = p.number;
+  $('phrase-words-out').textContent = num(p.words);
+  applyMode();
 }
 
 function readGenControls() {
+  prefs.mode = $('mode-phrase').checked ? 'passphrase' : 'password';
   const g = prefs.gen;
   g.length = Number($('gen-length').value);
   g.lower = $('gen-lower').checked;
@@ -223,10 +314,15 @@ function readGenControls() {
   g.symbols = $('gen-symbols').checked;
   g.excludeAmbiguous = $('gen-ambiguous').checked;
   $('gen-length-out').textContent = num(g.length);
+  const p = prefs.phrase;
+  p.words = Number($('phrase-words').value);
+  p.separator = $('phrase-sep').value;
+  p.capitalize = $('phrase-cap').checked;
+  p.number = $('phrase-num').checked;
+  $('phrase-words-out').textContent = num(p.words);
+  applyMode();
   savePrefs(prefs);
 }
-
-const hasType = (g) => g.lower || g.upper || g.digits || g.symbols;
 
 function paint(pw) {
   const wrap = document.createElement('span');
@@ -260,15 +356,14 @@ function rollTo(finalPw) {
 
 function generate(animate) {
   readGenControls();
-  const g = prefs.gen;
   showMsg($('gen-error'), '');
-  if (!hasType(g)) {
+  if (!canGenerate()) {
     showMsg($('gen-error'), t('err.noType'));
     return;
   }
-  const pw = generatePassword(g);
+  const pw = makeSecret();
   state.currentPassword = pw;
-  $('gen-entropy').textContent = t('gen.entropy', { bits: entropyBits(g) });
+  $('gen-entropy').textContent = t('gen.entropy', { bits: currentEntropy() });
   if (animate && !reducedMotion()) rollTo(pw);
   else {
     cancelAnimationFrame(rollFrame);
@@ -409,16 +504,32 @@ function fillAutolockOptions() {
 function clearSettingsFields() {
   for (const id of [
     'import-file', 'import-pw', 'change-current', 'change-new', 'change-new2',
-    'setup-pw', 'setup-pw2', 'setup-import-file', 'setup-import-pw',
+    'setup-pw', 'setup-pw2', 'setup-import-file', 'setup-import-pw', 'csv-file',
   ]) $(id).value = '';
-  for (const id of ['import-error', 'change-error', 'setup-error', 'setup-import-error']) showMsg($(id), '');
+  for (const id of ['setup-pw', 'setup-pw2', 'change-new', 'change-new2']) $(id).type = 'password';
+  for (const id of [
+    'import-error', 'change-error', 'setup-error', 'setup-import-error', 'csv-error',
+    'setup-suggest-note', 'change-suggest-note',
+  ]) showMsg($(id), '');
   $('setup-meter').hidden = true;
+}
+
+/** Fill a new-master-password pair with a random 6-word passphrase, shown so it can be written down. */
+function suggestPassphrase(pwEl, pw2El, noteEl) {
+  const phrase = generatePassphrase({ words: 6, separator: 'hyphen', capitalize: false, number: false });
+  pwEl.value = phrase;
+  pw2El.value = phrase;
+  pwEl.type = 'text';
+  pw2El.type = 'text';
+  showMsg(noteEl, t('setup.suggest.note'));
+  pwEl.dispatchEvent(new Event('input'));
 }
 
 function openSettings() {
   fillAutolockOptions();
   $('set-clipboard').checked = prefs.clearClipboard;
   clearSettingsFields();
+  updateSettingsStatus();
   $('dlg-settings').showModal();
 }
 
@@ -434,6 +545,10 @@ function exportBackup() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  prefs.lastBackup = Date.now();
+  savePrefs(prefs);
+  updateBanner();
+  if ($('dlg-settings').open) updateSettingsStatus();
 }
 
 /* ------------------------------------------------------------------ language */
@@ -449,10 +564,15 @@ function refreshLanguage() {
     $('entry-heading').textContent = t(state.editingId ? 'entry.edit' : 'entry.new');
     $('btn-entry-show').textContent = t($('entry-password').type === 'password' ? 'entry.show' : 'entry.hide');
   }
-  if ($('dlg-settings').open) fillAutolockOptions();
+  if ($('dlg-settings').open) {
+    fillAutolockOptions();
+    updateSettingsStatus();
+  }
   if (state.session) {
     $('gen-length-out').textContent = num(prefs.gen.length);
-    if (hasType(prefs.gen)) $('gen-entropy').textContent = t('gen.entropy', { bits: entropyBits(prefs.gen) });
+    $('phrase-words-out').textContent = num(prefs.phrase.words);
+    if (canGenerate()) $('gen-entropy').textContent = t('gen.entropy', { bits: currentEntropy() });
+    updateBanner();
     renderVault();
   } else if (!$('unlock-notice').hidden) {
     showMsg($('unlock-notice'), t('notice.locked', { min: prefs.autoLockMin }));
@@ -485,6 +605,10 @@ function wire() {
 
   // setup
   $('setup-pw').addEventListener('input', updateSetupMeter);
+  $('btn-setup-suggest').addEventListener('click', () =>
+    suggestPassphrase($('setup-pw'), $('setup-pw2'), $('setup-suggest-note')));
+  $('btn-change-suggest').addEventListener('click', () =>
+    suggestPassphrase($('change-new'), $('change-new2'), $('change-suggest-note')));
   $('form-setup').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const problem = checkNewMaster($('setup-pw').value, $('setup-pw2').value);
@@ -511,6 +635,9 @@ function wire() {
         const { session, entries } = await readBackup($('setup-import-file'), $('setup-import-pw'));
         state.session = session;
         if (await persist(entries)) {
+          // The vault now matches the backup file the person just chose, so it counts as backed up.
+          prefs.lastBackup = Date.now();
+          savePrefs(prefs);
           clearSettingsFields();
           enterVault();
         } else {
@@ -558,9 +685,20 @@ function wire() {
   }
 
   // generator
-  for (const id of ['gen-length', 'gen-lower', 'gen-upper', 'gen-digits', 'gen-symbols', 'gen-ambiguous']) {
+  for (const id of [
+    'mode-password', 'mode-phrase',
+    'gen-length', 'gen-lower', 'gen-upper', 'gen-digits', 'gen-symbols', 'gen-ambiguous',
+    'phrase-words', 'phrase-sep', 'phrase-cap', 'phrase-num',
+  ]) {
     $(id).addEventListener('input', () => generate(false));
   }
+
+  // backup reminder
+  $('btn-banner-backup').addEventListener('click', exportBackup);
+  $('btn-banner-later').addEventListener('click', () => {
+    state.bannerDismissed = true;
+    updateBanner();
+  });
   $('btn-gen-new').addEventListener('click', () => generate(true));
   $('btn-gen-copy').addEventListener('click', () => {
     if (state.currentPassword) copyText(state.currentPassword, true);
@@ -600,12 +738,12 @@ function wire() {
     $('btn-entry-show').textContent = t(show ? 'entry.hide' : 'entry.show');
   });
   $('btn-entry-gen').addEventListener('click', () => {
-    if (!hasType(prefs.gen)) {
+    if (!canGenerate()) {
       showMsg($('entry-error'), t('err.noType'));
       return;
     }
     showMsg($('entry-error'), '');
-    $('entry-password').value = generatePassword(prefs.gen);
+    $('entry-password').value = makeSecret();
     $('entry-password').type = 'text';
     $('btn-entry-show').textContent = t('entry.hide');
   });
@@ -655,6 +793,39 @@ function wire() {
     savePrefs(prefs);
   });
   $('btn-export').addEventListener('click', exportBackup);
+  $('form-csv').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('csv-error');
+    showMsg(err, '');
+    const file = $('csv-file').files[0];
+    if (!file) return showMsg(err, t('err.chooseFile'));
+    if (file.size > MAX_CSV_BYTES) return showMsg(err, t('err.csvBig'));
+    let parsed;
+    try {
+      parsed = entriesFromCsv(await file.text());
+    } catch (e) {
+      return showMsg(err, e.message === 'TOO_BIG' ? t('err.csvBig') : t('err.csv'));
+    }
+    const seen = new Set(state.entries.map(dedupeKey));
+    const now = Date.now();
+    const fresh = [];
+    let dup = 0;
+    for (const e of parsed.entries) {
+      const key = dedupeKey(e);
+      if (seen.has(key)) {
+        dup += 1;
+        continue;
+      }
+      seen.add(key);
+      fresh.push({ id: crypto.randomUUID(), ...e, createdAt: now, updatedAt: now });
+    }
+    if (!fresh.length) return showMsg(err, t('err.csvNone'));
+    if (await persist([...state.entries, ...fresh])) {
+      $('csv-file').value = '';
+      renderVault();
+      toast(t('csv.result', { added: fresh.length, dup, skipped: parsed.skipped }), 7000);
+    }
+  });
   $('form-import').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     showMsg($('import-error'), '');
@@ -700,6 +871,8 @@ function wire() {
       state.session = await createSession($('change-new').value);
       if (await persist(state.entries)) {
         for (const id of ['change-current', 'change-new', 'change-new2']) $(id).value = '';
+        for (const id of ['change-new', 'change-new2']) $(id).type = 'password';
+        showMsg($('change-suggest-note'), '');
         toast(t('toast.changed'));
       } else {
         state.session = previous;

@@ -1,21 +1,30 @@
-// Offline support: serve the app shell from cache, refresh it in the background.
-// Bump CACHE when you release a new version.
-const CACHE = 'vaultkeeper-v1';
+// Offline support: always try the network first (so a new release arrives immediately),
+// and fall back to the cached copy when there is no connection.
+// Bump CACHE when you add or rename files, so the old cache is dropped.
+const CACHE = 'vaultkeeper-v2';
 const ASSETS = [
   './',
   './index.html',
   './css/style.css',
   './js/app.js',
   './js/crypto.js',
+  './js/csv.js',
   './js/generator.js',
   './js/i18n.js',
   './js/storage.js',
+  './js/wordlist.js',
   './manifest.webmanifest',
   './icons/icon.svg',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      // cache: 'reload' skips the browser's HTTP cache so a fresh copy is stored
+      .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,15 +40,14 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(request);
-      const refresh = fetch(request)
-        .then((res) => {
-          if (res.ok) cache.put(request, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || refresh;
-    }),
+    fetch(request, { cache: 'no-cache' })
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return res;
+      })
+      .catch(async () => (await caches.match(request)) || (await caches.match('./index.html'))),
   );
 });
